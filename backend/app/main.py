@@ -1,6 +1,8 @@
 
 import asyncio
 import logging
+import os
+import threading
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
@@ -40,40 +42,53 @@ configure_access_log_redaction()
 logger = logging.getLogger(__name__)
 
 
+_init_lock = threading.Lock()
+_initialized = False
+
+
+def initialize_application() -> None:
+    """Idempotently prepare database schema, encryption validation, and demo data."""
+    global _initialized
+    with _init_lock:
+        if _initialized:
+            return
+        Base.metadata.create_all(bind=engine)
+        run_migrations()
+
+        try:
+            validate_encryption_key()
+            app.state.token_encryption_ready = True
+            app.state.token_encryption_error = None
+        except TokenEncryptionConfigurationError as exc:
+            app.state.token_encryption_ready = False
+            app.state.token_encryption_error = str(exc)
+            logger.error("OAuth token encryption configuration invalid at startup: %s", exc)
+
+        demo_enabled = (
+            settings.demo_mode
+            if settings.demo_mode is not None
+            else settings.seed_demo_data
+        )
+        if demo_enabled:
+            with SessionLocal() as db:
+                seed_demo_data(db)
+        _initialized = True
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Preserve existing database tables and application records. Create any
-    # missing tables first, then apply checked-in migrations so older databases
-    # gain new columns before the API and scheduler use them.
-    Base.metadata.create_all(bind=engine)
-    run_migrations()
+    initialize_application()
 
-    try:
-        validate_encryption_key()
-        app.state.token_encryption_ready = True
-        app.state.token_encryption_error = None
-    except TokenEncryptionConfigurationError as exc:
-        app.state.token_encryption_ready = False
-        app.state.token_encryption_error = str(exc)
-        logger.error("OAuth token encryption configuration invalid at startup: %s", exc)
-
-    # Preserve existing seed configuration for now.
-    demo_enabled = (
-        settings.demo_mode
-        if settings.demo_mode is not None
-        else settings.seed_demo_data
-    )
-    if demo_enabled:
-        with SessionLocal() as db:
-            seed_demo_data(db)
-
-    scheduler_task = asyncio.create_task(report_scheduler_loop())
+    scheduler_task = None
+    if not os.environ.get("VERCEL"):
+        scheduler_task = asyncio.create_task(report_scheduler_loop())
     try:
         yield
     finally:
-        scheduler_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await scheduler_task
+        if scheduler_task is not None:
+            scheduler_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await scheduler_task
 
 
 app = FastAPI(
@@ -91,7 +106,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$|^https://[a-zA-Z0-9-]+\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

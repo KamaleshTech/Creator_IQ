@@ -1,7 +1,8 @@
 
+import os
 from pathlib import Path
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -11,7 +12,14 @@ BACKEND_ENV_FILE = BACKEND_DIR / ".env"
 class Settings(BaseSettings):
     app_name: str = "CreatorIQ API"
     api_prefix: str = "/api"
-    database_url: str = "sqlite:///./creatoriq.db"
+    database_url: str = Field(
+        default="sqlite:///./creatoriq.db",
+        validation_alias=AliasChoices(
+            "DATABASE_URL",
+            "POSTGRES_URL",
+            "POSTGRES_URL_NON_POOLING",
+        ),
+    )
 
     jwt_secret_key: str = "local-development-secret-change-me"
     jwt_algorithm: str = "HS256"
@@ -226,6 +234,16 @@ class Settings(BaseSettings):
         extra="ignore",
         case_sensitive=False,
     )
+
+    @model_validator(mode="after")
+    def _normalize_runtime_settings(self):
+        if self.database_url == "sqlite:///./creatoriq.db" and os.environ.get("VERCEL"):
+            self.database_url = "sqlite:////tmp/creatoriq.db"
+        if self.database_url.startswith("postgres://"):
+            self.database_url = "postgresql+psycopg://" + self.database_url[len("postgres://"):]
+        elif self.database_url.startswith("postgresql://"):
+            self.database_url = "postgresql+psycopg://" + self.database_url[len("postgresql://"):]
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:
