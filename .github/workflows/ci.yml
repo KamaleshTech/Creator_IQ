@@ -27,7 +27,13 @@ jobs:
       - name: Run test suite
         env:
           PYTHONPATH: ${{ github.workspace }}/backend
-        run: python -m pytest -q
+          META_APP_ID: ci-test-meta-id
+          META_APP_SECRET: ci-test-meta-secret
+          LINKEDIN_CLIENT_ID: ci-test-li-id
+          LINKEDIN_CLIENT_SECRET: ci-test-li-secret
+        run: |
+          export OAUTH_TOKEN_ENCRYPTION_KEY=$(python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+          python -m pytest -q
 
   frontend-build:
     name: Frontend build (Vite)
@@ -40,7 +46,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
