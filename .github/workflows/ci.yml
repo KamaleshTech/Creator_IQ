@@ -27,12 +27,16 @@ jobs:
       - name: Run test suite
         env:
           PYTHONPATH: ${{ github.workspace }}/backend
-          META_APP_ID: ci-test-meta-id
-          META_APP_SECRET: ci-test-meta-secret
-          LINKEDIN_CLIENT_ID: ci-test-li-id
-          LINKEDIN_CLIENT_SECRET: ci-test-li-secret
         run: |
-          export OAUTH_TOKEN_ENCRYPTION_KEY=$(python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+          trap 'rm -f .env' EXIT
+          KEY=$(python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+          cat <<EOF > .env
+          OAUTH_TOKEN_ENCRYPTION_KEY=$KEY
+          META_APP_ID=ci-test-meta-id
+          META_APP_SECRET=ci-test-meta-secret
+          LINKEDIN_CLIENT_ID=ci-test-li-id
+          LINKEDIN_CLIENT_SECRET=ci-test-li-secret
+          EOF
           python -m pytest -q
 
   frontend-build:
